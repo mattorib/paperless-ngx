@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import pickle
 import warnings
 from datetime import UTC
@@ -14,6 +16,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from pytest_django.fixtures import Settings
 from pytest_mock import MockerFixture
+from sklearn.neural_network import MLPClassifier
 
 from documents.classifier import ClassifierModelCorruptError
 from documents.classifier import DocumentClassifier
@@ -30,6 +33,7 @@ from documents.models import Tag
 from documents.tests.helpers import dummy_preprocess
 from paperless.settings import CLASSIFIER_LANGUAGES
 from paperless.signed_pickle import HMAC_SIZE
+from paperless.signed_pickle import compute_signature
 from paperless.signed_pickle import signed_pickle_dumps
 from paperless_testing.dirs import DirectoriesMixin
 from paperless_testing.factories import DocumentFactory
@@ -422,7 +426,7 @@ class TestClassifier(DirectoriesMixin, TestCase):
             - The ClassifierModelCorruptError is raised
         """
         garbage_data = b"this is not valid pickle data"
-        signature = DocumentClassifier._compute_hmac(garbage_data)
+        signature = compute_signature(garbage_data)
         Path(settings.MODEL_FILE).write_bytes(signature + garbage_data)
 
         with self.assertRaises(ClassifierModelCorruptError):
@@ -943,9 +947,17 @@ class TestClassifierSave:
         classifier.save()
 
         raw = model_file.read_bytes()
-        signature = raw[: DocumentClassifier.HMAC_SIZE]
-        data = raw[DocumentClassifier.HMAC_SIZE :]
-        assert signature == DocumentClassifier._compute_hmac(data)
+        signature = raw[:HMAC_SIZE]
+        data = raw[HMAC_SIZE:]
+        # Computed independently so the on-disk format stays what is documented
+        assert (
+            signature
+            == hmac.new(
+                settings.SECRET_KEY.encode(),
+                data,
+                hashlib.sha256,
+            ).digest()
+        )
         # A pickle opens with the PROTO opcode followed by the protocol number
         assert data[:2] == bytes([pickle.PROTO[0], pickle.HIGHEST_PROTOCOL])
         assert pickle.loads(data)[:3] == (
@@ -1034,6 +1046,49 @@ def test_classifier_match_threshold_default() -> None:
         - The classifier match threshold defaults to 0.3
     """
     assert settings.CLASSIFIER_MATCH_THRESHOLD == 0.3
+
+
+class TestPredictWithThresholdSingleClass:
+    @pytest.fixture
+    def single_class_model(self) -> tuple[MLPClassifier, np.ndarray]:
+        X = np.random.default_rng(0).random((2, 5))
+        return MLPClassifier(tol=0.01, random_state=0).fit(X, [3, 3]), X[:1]
+
+    def test_returns_only_class(
+        self,
+        single_class_model: tuple[MLPClassifier, np.ndarray],
+    ) -> None:
+        """
+        GIVEN:
+            - A classifier fitted on a single class (every document shares one label)
+        WHEN:
+            - A prediction is requested with the threshold disabled
+        THEN:
+            - No error is raised and the only class is returned
+        """
+        classifier, X = single_class_model
+
+        assert _predict_with_threshold(classifier, X, threshold=0.0) == 3
+
+    def test_applies_threshold(
+        self,
+        single_class_model: tuple[MLPClassifier, np.ndarray],
+    ) -> None:
+        """
+        GIVEN:
+            - A classifier fitted on a single class
+        WHEN:
+            - A prediction is requested
+        THEN:
+            - The class's confidence is still compared against the threshold
+        """
+        classifier, X = single_class_model
+        confidence = classifier.predict_proba(X)[0][0]
+
+        assert _predict_with_threshold(classifier, X, threshold=confidence - 0.01) == 3
+        assert (
+            _predict_with_threshold(classifier, X, threshold=confidence + 0.01) is None
+        )
 
 
 class TestPreprocessContent:

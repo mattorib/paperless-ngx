@@ -8,33 +8,33 @@ import pytest
 from paperless_testing.factories import DocumentFactory
 
 if TYPE_CHECKING:
+    from unittest.mock import MagicMock
+
+    from pytest_mock import MockerFixture
+
     from documents.models import Document
     from paperless_testing.dirs import PaperlessDirs
-
-
-@pytest.fixture(scope="session")
-def document_samples_dir() -> Path:
-    """Path to the shared test sample documents."""
-    return Path(__file__).parent / "samples" / "documents"
 
 
 @pytest.fixture()
 def sample_doc(
     paperless_dirs: "PaperlessDirs",
-    document_samples_dir: Path,
+    simple_digital_pdf_file: Path,
+    multi_page_images_pdf_file: Path,
+    thumbnail_webp_file: Path,
 ) -> "Document":
     """Create a document with valid files and matching checksums."""
     with filelock.FileLock(paperless_dirs.media_lock):
         shutil.copy(
-            document_samples_dir / "originals" / "0000001.pdf",
+            simple_digital_pdf_file,
             paperless_dirs.originals_dir / "0000001.pdf",
         )
         shutil.copy(
-            document_samples_dir / "archive" / "0000001.pdf",
+            multi_page_images_pdf_file,
             paperless_dirs.archive_dir / "0000001.pdf",
         )
         shutil.copy(
-            document_samples_dir / "thumbnails" / "0000001.webp",
+            thumbnail_webp_file,
             paperless_dirs.thumbnail_dir / "0000001.webp",
         )
 
@@ -69,3 +69,9 @@ def searchable_document(_search_index: None) -> "Document":
     doc = DocumentFactory.create(title="quarterly invoice", content="acme corp")
     get_backend().add_or_update(doc)
     return doc
+
+
+@pytest.fixture
+def mock_zone_ocr_run(mocker: "MockerFixture") -> "MagicMock":
+    """Patch the subprocess runner used by zone OCR (tesseract and pdftoppm)."""
+    return mocker.patch("documents.zone_ocr.subprocess.run")

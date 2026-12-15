@@ -167,7 +167,7 @@ describe('SettingsService', () => {
     expect(settingsService.getLanguage()).toEqual('')
     expect(settingsService.get(SETTINGS_KEYS.DARK_MODE_ENABLED)).toBeFalsy()
     expect(
-      settingsService.get(SETTINGS_KEYS.NOTIFICATIONS_CONSUMER_NEW_DOCUMENT)
+      settingsService.get(SETTINGS_KEYS.NOTIFICATIONS_CONSUMER_SUCCESS)
     ).toBeTruthy()
     expect(settingsService.get(SETTINGS_KEYS.DOCUMENT_LIST_SIZE)).toEqual(50)
     expect(settingsService.get(SETTINGS_KEYS.THEME_COLOR)).toEqual('#9fbf2f')
@@ -198,17 +198,14 @@ describe('SettingsService', () => {
 
     settingsService.setLanguage('de-de')
     settingsService.set(SETTINGS_KEYS.DARK_MODE_ENABLED, true)
-    settingsService.set(
-      SETTINGS_KEYS.NOTIFICATIONS_CONSUMER_NEW_DOCUMENT,
-      false
-    )
+    settingsService.set(SETTINGS_KEYS.NOTIFICATIONS_CONSUMER_SUCCESS, false)
     settingsService.set(SETTINGS_KEYS.DOCUMENT_LIST_SIZE, 25)
     settingsService.set(SETTINGS_KEYS.THEME_COLOR, '#000000')
 
     expect(settingsService.getLanguage()).toEqual('de-de')
     expect(settingsService.get(SETTINGS_KEYS.DARK_MODE_ENABLED)).toBeTruthy()
     expect(
-      settingsService.get(SETTINGS_KEYS.NOTIFICATIONS_CONSUMER_NEW_DOCUMENT)
+      settingsService.get(SETTINGS_KEYS.NOTIFICATIONS_CONSUMER_SUCCESS)
     ).toBeFalsy()
     expect(settingsService.get(SETTINGS_KEYS.DOCUMENT_LIST_SIZE)).toEqual(25)
     expect(settingsService.get(SETTINGS_KEYS.THEME_COLOR)).toEqual('#000000')
@@ -399,6 +396,60 @@ describe('SettingsService', () => {
       `${environment.apiBaseUrl}ui_settings/`
     )[0]
     expect(req.request.method).toEqual('POST')
+  })
+
+  it('seeds last seen version on first load', () => {
+    const settings = {
+      ...ui_settings,
+      user: { ...ui_settings.user, is_superuser: true },
+      settings: {
+        ...ui_settings.settings,
+        documentListSize: 50,
+        update_checking: { enabled: false, backend_setting: 'default' },
+      },
+    }
+    settings.settings['version'] = '3.5.1'
+    httpTestingController
+      .expectOne(`${environment.apiBaseUrl}ui_settings/`)
+      .flush(settings)
+
+    const req = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}ui_settings/`
+    )
+    expect(req.request.method).toEqual('POST')
+    expect(req.request.body.settings.whats_new.last_seen_version).toEqual(
+      '3.5.1'
+    )
+    expect(settingsService.unseenReleasesSince()).toBeNull()
+  })
+
+  it('reports unseen releases and marks them seen', () => {
+    const settings = {
+      ...ui_settings,
+      user: { ...ui_settings.user, is_superuser: true },
+      settings: {
+        ...ui_settings.settings,
+        documentListSize: 50,
+        update_checking: { enabled: false, backend_setting: 'default' },
+      },
+    }
+    settings.settings['version'] = '3.5.1'
+    settings.settings['whats_new'] = { last_seen_version: '3.4.2' }
+    httpTestingController
+      .expectOne(`${environment.apiBaseUrl}ui_settings/`)
+      .flush(settings)
+    httpTestingController.expectNone(`${environment.apiBaseUrl}ui_settings/`)
+
+    expect(settingsService.unseenReleasesSince()).toEqual('3.4.2')
+
+    subscription = settingsService.markReleasesSeen().subscribe()
+    const req = httpTestingController.expectOne(
+      `${environment.apiBaseUrl}ui_settings/`
+    )
+    expect(req.request.body.settings.whats_new.last_seen_version).toEqual(
+      '3.5.1'
+    )
+    expect(settingsService.unseenReleasesSince()).toBeNull()
   })
 
   it('updates settings on complete tour', () => {
